@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open or prefill the local creator center with Playwright CLI."""
+"""Prepare a note and track the account holder's submission in the local creator center."""
 import argparse
 from hashlib import sha256
 import json
@@ -11,20 +11,25 @@ import tempfile
 from types import SimpleNamespace
 from uuid import UUID
 
-from publish_log import tracked_units
+from publish_log import find_note, run as write_publish_log
 from units import detail
 
 SITES = {"xiaohongshu": "https://creator.xiaohongshu.com", "rednote": "https://creator.rednote.com"}
 
 
-def load_draft(path, workdir, account):
+def load_draft(path, workdir, account, action):
     path = path.expanduser().resolve()
     draft = json.loads(path.read_text(encoding="utf-8"))
     unit = str(UUID(draft["unit_id"]))
-    if unit in tracked_units(workdir / "publish.sqlite3", account):
-        raise ValueError("This unit is already tracked for this account. Check the publish log.")
     title = draft["title"].strip()
     body = draft["body"].strip()
+    existing = find_note(workdir / "publish.sqlite3", account, unit)
+    if action == "watch":
+        if not existing or existing["status"] != "pending" or existing["title"] != title:
+            raise ValueError("Watch requires a pending handoff with the same draft title")
+        return {"unit_id": unit, "title": title, "body": body}
+    if existing:
+        raise ValueError("This unit is already tracked for this account. Check the publish log.")
     images = [(path.parent / image).resolve() for image in draft["images"]]
     topics = list(dict.fromkeys(tag.strip().lstrip("#") for tag in draft.get("topics", [])))
     if not title or not body or not images or len(images) > 18 or len(topics) > 10 or "" in topics:
@@ -36,7 +41,7 @@ def load_draft(path, workdir, account):
     for field in ("rent_price_monthly", "available_date", "minimum_lease_term_months"):
         if draft["checked_facts"][field] != current[field]:
             raise ValueError(f"{field} changed; refresh the draft first")
-    return {"title": title, "body": body, "images": [str(image) for image in images], "topics": topics}
+    return {"unit_id": unit, "title": title, "body": body, "images": [str(image) for image in images], "topics": topics}
 
 
 def browser(args):
@@ -61,11 +66,13 @@ def browser(args):
         result = subprocess.run([*cli, *command], cwd=workdir, encoding="utf-8", capture_output=True, timeout=150)
         return result.returncode, result.stdout.strip(), result.stderr.strip()
 
-    if args.command == "prepare":
-        draft = load_draft(args.draft, workdir, args.account)
+    if args.command in ("prepare", "handoff", "watch"):
+        draft = load_draft(args.draft, workdir, args.account, args.command)
     else:
         draft = {"title": getattr(args, "title", "").strip()}
     code, tabs, error = call("tab-list")
+    if "is not open" in tabs and args.command in ("handoff", "watch"):
+        return {"state": "editor_not_open"}
     if args.command == "open" or "is not open" in tabs:
         if tabs.startswith("- ") and not code:
             return {"state": "browser_open"}
@@ -86,7 +93,19 @@ def browser(args):
         code, output, error = call("run-code", "--filename=" + str(script))
     if code or output.startswith("### Error"):
         raise ValueError(error or output.removeprefix("### Error").strip() or "Playwright did not complete the operation")
-    return json.loads(output)
+    result = json.loads(output)
+    state = result["state"]
+    if ((args.command == "handoff" and state == "ready_for_review")
+            or (args.command == "watch" and state in ("submitted", "scheduled"))):
+        params = SimpleNamespace(
+            account=args.account, unit_id=draft["unit_id"], title=draft["title"],
+            command="handoff" if args.command == "handoff" else "record",
+            status=state, note_reference=None,
+        )
+        with sqlite3.connect(workdir / "publish.sqlite3") as db:
+            db.row_factory = sqlite3.Row
+            result["record"] = write_publish_log(db, params)["status"]
+    return result
 
 
 def main():
@@ -98,6 +117,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("open")
     commands.add_parser("prepare").add_argument("draft", type=Path)
+    commands.add_parser("handoff", help="recheck the open editor and register the unit").add_argument("draft", type=Path)
+    commands.add_parser("watch", help="wait for the account holder's submission receipt").add_argument("draft", type=Path)
     commands.add_parser("verify").add_argument("title")
     args = parser.parse_args()
     args.account = args.account.strip()

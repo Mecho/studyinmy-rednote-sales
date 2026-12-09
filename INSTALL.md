@@ -32,6 +32,6 @@ Codex 安装到 `~/.agents/skills/`，Claude Code 安装到 `~/.claude/skills/`�
 
 **把草稿放进创作中心**
 
-> 用 studyinmy-rednote-sales，通过本机 Playwright 把这篇草稿和照片放进我已登录的小红书创作中心。检查发布记录并停在预览，我来确认提交。
+> 用 studyinmy-rednote-sales 和本机 Playwright 预填这篇草稿。交给我之前复核库存和去重记录，把编辑页打开到发布按钮。我来确认提交，请帮我记录回执。
 
 没有原生定时功能的工具可配合本地调度器定时运行 `scripts/units.py shortlist`，把结果写到固定目录，再让可调用该技能的 AI 根据候选出稿。只做查房时不需要登录小红书。

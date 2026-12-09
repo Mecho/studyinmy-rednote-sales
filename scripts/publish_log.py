@@ -30,6 +30,15 @@ def tracked_units(path, account):
         return {row[0] for row in db.execute("SELECT unit_id FROM notes WHERE account = ?", (account.strip(),))}
 
 
+def find_note(path, account, unit_id):
+    if not path.exists():
+        return None
+    with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
+        ensure_notes(db)
+        return db.execute("SELECT * FROM notes WHERE account = ? AND unit_id = ?", (account, unit_id)).fetchone()
+
+
 def run(db, args):
     ensure_notes(db)
     if args.command == "list":
@@ -57,7 +66,7 @@ def run(db, args):
         changed = db.execute("""
             UPDATE notes SET status = ?, note_reference = COALESCE(?, note_reference),
                 updated_at = CURRENT_TIMESTAMP
-            WHERE account = ? AND unit_id = ? AND status IN ('pending', 'scheduled', 'reviewing', ?)
+            WHERE account = ? AND unit_id = ? AND status IN ('pending', 'submitted', 'scheduled', 'reviewing', ?)
         """, (args.status, args.note_reference, *key, args.status))
         if not changed.rowcount:
             raise ValueError("Missing handoff or invalid status change. Check the creator center.")
@@ -87,7 +96,7 @@ def main():
     existing.add_argument("--note-reference", required=True, help="verified note URL or ID")
     record = commands.add_parser("record")
     record.add_argument("unit_id", type=UUID)
-    record.add_argument("status", choices=("reviewing", "published", "rejected", "scheduled"))
+    record.add_argument("status", choices=("submitted", "reviewing", "published", "rejected", "scheduled"))
     record.add_argument("--note-reference", help="verified note URL or ID")
     clear = commands.add_parser("clear-unsubmitted")
     clear.add_argument("unit_id", type=UUID)
